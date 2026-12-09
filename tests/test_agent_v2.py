@@ -72,3 +72,22 @@ def test_emergency_gets_fixed_reply_with_no_search_and_no_llm(monkeypatch):
     final = collect(v2.run("I have crushing chest pain spreading to my left arm"))[-1]
     assert final["safety"] == "emergency" and final["llm_calls"] == 0 and "emergency number" in final["answer"]
     assert final["disclaimer"]
+
+
+def test_passages_about_other_conditions_are_not_sent_to_the_llm():
+    def d(focus):
+        return {"question": f"What are the symptoms of {focus} ?", "source": "GARD", "focus_area": focus, "chunk": focus}
+
+    def focus(query, docs):
+        return [x["focus_area"] for x in v2._on_topic(query, docs)]
+
+    docs = [d("Glaucoma"), d("Glaucoma sleep apnea"), d("Glaucoma"), d("Tetralogy of fallot and glaucoma")]
+    assert focus("What are the symptoms of glaucoma?", docs) == ["Glaucoma", "Glaucoma"]
+    # a compound name the question itself contains stays
+    assert "Glaucoma sleep apnea" in focus("glaucoma sleep apnea symptoms", docs)
+    # hyphens do not hide the condition, and related topics are not cut
+    anemia = [d("Iron-Deficiency Anemia"), d("Anemia"), d("Iron-Deficiency Anemia in Pregnancy")]
+    assert focus("What causes iron deficiency anemia?", anemia) == ["Iron-Deficiency Anemia", "Anemia"]
+    # nothing named in the question: leave retrieval alone
+    mixed = [d("Coronary Heart Disease Risk Factors"), d("Diabetes, Heart Disease, and Stroke")]
+    assert focus("diabetes and high blood pressure", mixed) == [x["focus_area"] for x in mixed]
