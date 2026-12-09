@@ -8,7 +8,7 @@ app_port: 7860
 pinned: false
 ---
 
-> **v2 branch.** The YAML header is only used by Hugging Face Spaces, which needs a PRO plan for Docker (not used). v2 runs on Cloud Run: see [docs/DEPLOY.md](docs/DEPLOY.md); the plan and results are in [docs/V2_PLAN.md](docs/V2_PLAN.md). The sections below still describe v1 and have not been rewritten yet.
+> **v2 branch.** The YAML header is only used by Hugging Face Spaces, which needs a PRO plan for Docker (not used). v2 runs on Vercel at https://medqa.emmapraise.com (see [docs/VERCEL.md](docs/VERCEL.md); the earlier Cloud Run setup is in [docs/DEPLOY.md](docs/DEPLOY.md)); the plan and results are in [docs/V2_PLAN.md](docs/V2_PLAN.md). The sections below still describe v1 and have not been rewritten yet.
 
 # 🩺 MediQA Bot — AI Medical Intelligence & Self-Corrective RAG (CRAG) PWA
 
@@ -18,11 +18,11 @@ pinned: false
 [![Qdrant](https://img.shields.io/badge/Qdrant-DC2626?style=for-the-badge&logo=qdrant&logoColor=white)](https://qdrant.tech/)
 [![PyTorch](https://img.shields.io/badge/PubMedBERT_ONNX-EE4C2C?style=for-the-badge&logo=huggingface&logoColor=white)](https://huggingface.co/emmapraise/pubmedbert-base-embeddings-onnx)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-336791?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
-[![Live Demo](https://img.shields.io/badge/🚀_Live_Demo-Google_Cloud_Run-4285F4?style=for-the-badge&logo=googlecloud&logoColor=white)](https://medai-19247955175.europe-west1.run.app/)
+[![Live Demo](https://img.shields.io/badge/🚀_Live_Demo-medqa.emmapraise.com-4285F4?style=for-the-badge)](https://medqa.emmapraise.com/)
 
-> 🚀 **Live Deployment**: **[https://medai-19247955175.europe-west1.run.app/](https://medai-19247955175.europe-west1.run.app/)**
+> 🚀 **Live Deployment**: **[https://medqa.emmapraise.com/](https://medqa.emmapraise.com/)**
 > 
-> **Reviewers & Evaluators:** The application is fully deployed and accessible on Google Cloud Run! Please feel free to check out the live demo to experience the Doctor Chat PWA, interactive hybrid search, and real-time analytics in action.
+> **Reviewers & Evaluators:** The application is deployed and accessible at medqa.emmapraise.com. Please feel free to check out the live demo to experience the Doctor Chat PWA, interactive hybrid search, and real-time analytics in action.
 
 **MediQA Bot** is a production-ready, evidence-based Medical Question-Answering application powered by **Self-Corrective Retrieval-Augmented Generation (CRAG)** via **LangGraph**, **Qdrant Cloud Hybrid Search** (768-dim PubMedBERT ONNX Dense Vectors + FastEmbed BM25 Sparse Vectors with Reciprocal Rank Fusion), **PostgreSQL Analytics & Cost Tracking**, and a mobile-responsive **React Progressive Web App (PWA)**.
 
@@ -301,7 +301,7 @@ docker run -p 8000:8080 \
 
 ### 🌐 Google Cloud Run Deployment
 The production application is continuously deployed on **Google Cloud Run**:
-* 🔗 **Live Cloud Run URL**: **[https://medai-19247955175.europe-west1.run.app/](https://medai-19247955175.europe-west1.run.app/)**
+* 🔗 **Live demo**: **[https://medqa.emmapraise.com/](https://medqa.emmapraise.com/)**
 
 > **Note on Cloud Run Deployments**: Google Cloud Run builds and deploys directly from the multi-stage [`Dockerfile`](file:///Users/emmapraise/Documents/AI%20Engineering/MediQA%20Bot/Dockerfile) (or Artifact Registry container image). The presence of `docker-compose.yml` is used for local multi-service testing and does not impact Cloud Run deployment operations.
 

@@ -43,11 +43,11 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker build -t mediqa:ci .
 
-  # Deploys to Cloud Run once the tests pass, on a push to main or a manual run. No Google key is stored in GitHub:
+  # Deploys to Cloud Run once the tests pass, on a manual run only. Production is on Vercel (it builds from main by itself). No Google key is stored in GitHub:
   # the job logs in with a short-lived token (Workload Identity Federation); see scripts/setup-github-deploy.sh.
   deploy:
     needs: [backend, frontend]
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     concurrency:
       group: deploy-medai

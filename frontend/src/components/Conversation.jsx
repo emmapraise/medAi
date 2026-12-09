@@ -4,6 +4,7 @@ import Answer from "./Answer";
 import ShareSheet from "./ShareSheet";
 import SourceSheet from "./SourceSheet";
 import { askStream, getSession, sendFeedback } from "../lib/api";
+import { track } from "../lib/track";
 import { fromHistory } from "../lib/entries";
 import { dictationSupported, startDictation } from "../lib/speech";
 
@@ -68,6 +69,7 @@ export default function Conversation({ sessionId, queued, onQueuedHandled, onAsk
     setInput("");
     setEntries((prev) => [...prev, { id, question, answer: "", citations: [], followups: [], state: "streaming", status: "Starting" }]);
 
+    track("question_asked", { followup: entries.length > 0 });
     let finished = false;
     try {
       for await (const ev of askStream(question, sessionId, ctl.signal)) {
@@ -77,9 +79,11 @@ export default function Conversation({ sessionId, queued, onQueuedHandled, onAsk
         else if (ev.type === "done") {
           finished = true;
           update(id, { state: "done", logId: ev.id, answer: ev.answer, citations: ev.citations, followups: ev.followups, safety: ev.safety, abstained: ev.abstained });
+          track("answer_done", { cached: !!ev.cached, abstained: !!ev.abstained, safety: ev.safety || null, citations: ev.citations?.length ?? 0 });
           onAsked();
         } else if (ev.type === "error") {
           finished = true;
+          track("answer_error");
           update(id, { state: "error", error: "I couldn't write an answer just now." });
         }
       }
@@ -102,6 +106,7 @@ export default function Conversation({ sessionId, queued, onQueuedHandled, onAsk
   }, [queued?.n]);
 
   const rate = (entry, positive) => {
+    track("feedback", { positive });
     update(entry.id, { feedback: positive ? "positive" : "negative" });
     sendFeedback({ logId: entry.logId, positive }).catch(() => update(entry.id, { feedback: null }));
   };
@@ -173,7 +178,7 @@ export default function Conversation({ sessionId, queued, onQueuedHandled, onAsk
               key={entry.id}
               entry={entry}
               isLast={entry === last}
-              onCite={(e, n) => setSheet({ entryId: e.id, n })}
+              onCite={(e, n) => { track("source_opened"); setSheet({ entryId: e.id, n }); }}
               onAsk={send}
               onEdit={edit}
               onRetry={retry}

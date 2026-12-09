@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy, Share2, X } from "lucide-react";
 import { createShare, getShare, stopShare } from "../lib/api";
+import { track } from "../lib/track";
 
 const linkFor = (token) => `${window.location.origin}/s/${token}`;
 
@@ -65,7 +66,7 @@ export default function ShareSheet({ sessionId, onClose }) {
               They can't add to it or change it, and you can stop sharing at any time.
             </p>
             <p>Don't share it if it contains anything private.</p>
-            <button type="button" className="primary" disabled={busy} onClick={() => change(createShare)}>Create link</button>
+            <button type="button" className="primary" disabled={busy} onClick={() => { track("share_created"); change(createShare); }}>Create link</button>
           </>
         )}
 
