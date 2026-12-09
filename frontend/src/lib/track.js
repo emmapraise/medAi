@@ -34,6 +34,7 @@ if (PH_KEY) {
     disable_session_recording: true,
     person_profiles: "identified_only",
     ip: false,
+    loaded: (ph) => ph.register({ app: "mediqa" }), // lets one shared PostHog project be filtered per app
     respect_dnt: true,
     sanitize_properties: (props) => {
       for (const k of ["$current_url", "$referrer", "$pathname"]) if (props[k]) props[k] = scrub(props[k]);
