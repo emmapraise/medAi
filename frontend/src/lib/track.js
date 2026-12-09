@@ -13,6 +13,8 @@ if (SENTRY_DSN) {
   Sentry.init({
     dsn: SENTRY_DSN,
     sendDefaultPii: false,
+    enableLogs: true,
+    integrations: [Sentry.consoleLoggingIntegration({ levels: ["warn", "error"] })],
     beforeSend(event) {
       if (event.request?.url) event.request.url = scrub(event.request.url);
       return event;
@@ -44,5 +46,6 @@ if (PH_KEY) {
 }
 
 export const track = (name, props) => {
+  if (SENTRY_DSN) Sentry.logger.info(name, props); // same flags-only events as PostHog, visible next to errors
   if (PH_KEY) posthog.capture(name, props);
 };

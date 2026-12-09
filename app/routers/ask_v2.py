@@ -82,6 +82,8 @@ async def _stream(payload: AskRequest):
     async for ev in (_replay(cached) if cached else v2.run(question, history)):
         if ev["type"] == "done":
             ev = await asyncio.to_thread(_save, sid, question, ev)
+            # Metadata only, never the question or answer: it is health data and this line goes to Sentry.
+            logger.info("answered", extra={k: ev.get(k) for k in ("cached", "abstained", "safety", "llm_calls", "latency_s", "prompt_tokens", "completion_tokens")} | {"citations": len(ev["citations"])})
             if key and not cached and ev["llm_calls"] and not ev["abstained"] and not ev["safety"]:
                 qa_cache.set(key, {k: v for k, v in ev.items() if k != "id"}, ttl=settings.CACHE_QA_TTL)
         yield _sse(ev)
