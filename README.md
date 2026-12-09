@@ -8,306 +8,180 @@ app_port: 7860
 pinned: false
 ---
 
-> **v2 branch.** The YAML header is only used by Hugging Face Spaces, which needs a PRO plan for Docker (not used). v2 runs on Vercel at https://medqa.emmapraise.com (the Vercel setup lives on the `vercel` branch; the Cloud Run setup is in [docs/DEPLOY.md](docs/DEPLOY.md)); the plan and results are in [docs/V2_PLAN.md](docs/V2_PLAN.md). The sections below still describe v1 and have not been rewritten yet.
-
-# 🩺 MediQA Bot — AI Medical Intelligence & Self-Corrective RAG (CRAG) PWA
+# 🩺 MediQA — Cited Answers from NIH Health Sources
 
 [![FastAPI](https://img.shields.io/badge/FastAPI-00558C?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![React PWA](https://img.shields.io/badge/React_PWA-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)](https://react.dev/)
-[![LangGraph](https://img.shields.io/badge/LangGraph-FF6F61?style=for-the-badge&logo=python&logoColor=white)](https://www.langchain.com/langgraph)
 [![Qdrant](https://img.shields.io/badge/Qdrant-DC2626?style=for-the-badge&logo=qdrant&logoColor=white)](https://qdrant.tech/)
-[![PyTorch](https://img.shields.io/badge/PubMedBERT_ONNX-EE4C2C?style=for-the-badge&logo=huggingface&logoColor=white)](https://huggingface.co/emmapraise/pubmedbert-base-embeddings-onnx)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-336791?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![Live Demo](https://img.shields.io/badge/🚀_Live_Demo-medqa.emmapraise.com-4285F4?style=for-the-badge)](https://medqa.emmapraise.com/)
 
-> 🚀 **Live Deployment**: **[https://medqa.emmapraise.com/](https://medqa.emmapraise.com/)**
-> 
-> **Reviewers & Evaluators:** The application is deployed and accessible at medqa.emmapraise.com. Please feel free to check out the live demo to experience the Doctor Chat PWA, interactive hybrid search, and real-time analytics in action.
+**Live demo: [medqa.emmapraise.com](https://medqa.emmapraise.com/)**
 
-**MediQA Bot** is a production-ready, evidence-based Medical Question-Answering application powered by **Self-Corrective Retrieval-Augmented Generation (CRAG)** via **LangGraph**, **Qdrant Cloud Hybrid Search** (768-dim PubMedBERT ONNX Dense Vectors + FastEmbed BM25 Sparse Vectors with Reciprocal Rank Fusion), **PostgreSQL Analytics & Cost Tracking**, and a mobile-responsive **React Progressive Web App (PWA)**.
+MediQA answers general health questions from the **MedQuAD** dataset (NIH health pages). Every answer streams in as it is written, cites the NIH passages it used, and says so plainly when the sources don't cover the question. It is a retrieval-augmented generation (RAG) app: hybrid search over a Qdrant index, then **one** LLM call to write the answer.
 
----
+> MediQA shares general health information. It is not medical advice, diagnosis or treatment.
 
-## 📚 Dataset Provenance & Attribution
-
-The medical knowledge base backing MediQA Bot is built from the **MedQuAD** (Medical Question Answering Dataset):
-
-* **Source**: Sourced from Kaggle — [MedQuAD: Medical Question Answer for AI Research](https://www.kaggle.com/datasets/pythonafroz/medquad-medical-question-answer-for-ai-research).
-* **Origin**: Created by 12 National Institutes of Health (NIH) institutes (including NCI, NHLBI, NIDDK, NINDS, and MedlinePlus).
-* **Coverage**: Contains 16,400+ curated medical question-answer pairs covering diseases, symptoms, causes, diagnosis, treatments, clinical trials, and procedures.
-* **Vector Indexing**: The dataset is indexed into **Qdrant Cloud** using a hybrid dual-vector space:
-  - **Dense Embeddings**: `emmapraise/pubmedbert-base-embeddings-onnx` (768-dimensional clinical domain PubMedBERT ONNX model).
-  - **Sparse Embeddings**: `Qdrant/bm25` (FastEmbed BM25 sparse keyword vectors).
-  - **Fusion Algorithm**: Reciprocal Rank Fusion (RRF) for combining dense semantic match scores with sparse exact keyword matches.
+This is **v2**, a rewrite of the first version (a LangGraph pipeline with 5–7 LLM calls per question). The plan, the measurements and what is still open are in [docs/V2_PLAN.md](docs/V2_PLAN.md).
 
 ---
 
-## ⚡ Architecture & Key Technical Features
+## What it does
+
+- **Streaming answers with citations.** Tokens arrive over Server-Sent Events. `[1]`-style chips open a source sheet showing the NIH passage and its link. Only sources the answer actually cites are returned.
+- **Says "not found" instead of guessing.** If the best match is below a similarity threshold, the app abstains without calling the LLM.
+- **Safety gate before anything else.** Rule-based and instant, with fixed replies and no LLM: emergencies and self-harm get a "call your local emergency number" reply, personal-advice requests (diagnosis, prescribing, dosing, stopping or mixing medicines) are declined, and prompt-injection attempts are refused. General questions like "what are the symptoms of a stroke?" go through normally.
+- **Stays on the condition asked.** Keyword overlap can pull in passages about a longer, different condition ("Glaucoma sleep apnea" for "glaucoma"). Those are filtered out before the LLM sees them.
+- **Follow-ups.** Three suggested follow-up questions come from the same LLM call. A follow-up like "what causes it?" is rewritten into a standalone query using the last three turns (one extra small call).
+- **Typo tolerant.** Query words are snapped to the corpus vocabulary before searching.
+- **Topic explorer.** Browse health topics and their common questions.
+- **Read-only sharing.** "Share" creates a link to one conversation (`/s/{token}`). The link has its own random 128-bit token, never the conversation id, and shows only questions, answers and sources. "Stop sharing" kills it for good. Nothing is shared until you press "Create link".
+- **Mobile-first PWA.** Installable, tab bar on phones and sidebar on wide screens, light/dark, increased contrast, reduced motion and reduced transparency, 44pt targets. Past conversations are kept in the browser; session ids are random UUIDs and act as private capabilities (no accounts).
+- **Voice input** where the browser supports speech recognition. It only fills the text box.
+
+## How a question flows
 
 ```
-                                  [START]
-                                     │
-                                     ▼
-                           ┌───────────────────┐
-                           │   Generate Query  │ (Context & Conversational History Resolution)
-                           └─────────┬─────────┘
-                                     │
-                                     ▼
-                           ┌───────────────────┐
-                           │  Hybrid Retrieve  │ (Qdrant Cloud: PubMedBERT + BM25 + RRF)
-                           └─────────┬─────────┘
-                                     │
-                                     ▼
-                        ┌─────────────────────────┐
-                        │ Grade Document Relevance│ (Evaluates retrieved passages)
-                        └────────────┬────────────┘
-                                     │
-     ┌───────────────────────────────┴───────────────────────────────┐
-     │ Relevant?                                                     │ Irrelevant?
-     ▼                                                               ▼
-┌──────────────────┐                                       ┌────────────────────┐
-│  Generate Answer │                                       │ Query Rewrite Node │ (Rewrites query & retries)
-└────────┬─────────┘                                       └─────────┬──────────┘
-         │                                                           │
-         ▼                                                           └─────────► (Loop back to Retrieve)
-┌────────────────────────────────┐
-│ Grade Answer (Self-Correction) │ (Validates Groundedness & Relevance against Hallucinations)
-└────────┬───────────────────────┘
-         │
-  ┌──────┴──────┐
-  │ Grounded &  │
-  │ Useful?     ▼
-  └──────────► [END] (Returns Validated Evidence-Based Answer with Interactive Follow-up Offer)
+question ──► safety gate ──► (emergency / personal advice / injection: fixed reply, 0 LLM calls)
+                │
+                ▼
+          greeting? ──► canned reply, 0 LLM calls
+                │
+                ▼
+     follow-up? ──► resolve into a standalone query (1 small LLM call, only with history)
+                │
+                ▼
+   hybrid search in Qdrant (dense + question vectors + BM25, fused with RRF)
+                │
+        best dense score < 0.65? ──► "couldn't find this in NIH sources" (0 LLM calls)
+                │
+                ▼
+   drop passages about other conditions ──► ONE streamed LLM call ──► answer + citations + 3 follow-ups
 ```
 
-### 🎯 Key Capabilities:
-1. **Self-Corrective RAG (CRAG)**: Evaluates retrieved medical passages before synthesis. If passages are irrelevant, it rewrites the search query and retries automatically.
-2. **Hallucination & Groundedness Verification**: Evaluates generated answers in parallel to verify they are strictly supported by retrieved clinical literature.
-3. **Interactive Yes/No Conversation Flow**: Prompts user with natural follow-up offers (e.g. *"Would you like to know more about treatments for HIV?"*). When the user answers with *"Yes"*, *"Sure"*, or *"Tell me more"*, the system automatically resolves the offer topic from conversation history and retrieves relevant documents.
-4. **PostgreSQL Analytics, Feedback & Cost Engine**: Logs every query execution trace, token consumption, latency (ms), document relevance scores, user feedback ratings (👍 / 👎), and estimated USD cost ($).
-5. **Visible verification**: every answer shows whether its sources were relevant, whether it matches them, and whether it addresses the question, plus the steps the agent took. Aggregate metrics are available from `GET /api/v1/analytics/summary`.
-6. **Mobile-Responsive React PWA with Interactive Feedback**: Features an offline-ready PWA with Service Worker (`sw.js`), web manifest, mobile slide-out drawer, past session drawer, copy answer button, question editing capabilities, and one-click user feedback.
+First-turn answers are cached by normalized question, so a repeat costs nothing. Errors, abstains and safety replies are never cached.
 
----
+## Retrieval
 
-## 📁 Repository Structure
+- **Data:** 16,400+ NIH question-answer pairs from [MedQuAD](https://www.kaggle.com/datasets/pythonafroz/medquad-medical-question-answer-for-ai-research), split into ~150-word chunks (31,066 chunks plus 16,412 question-only points, 47,478 points in the `mediqa_v2` collection).
+- **Dense:** `BAAI/bge-small-en-v1.5` (384-dim) through `fastembed` (ONNX, no PyTorch).
+- **Sparse:** `Qdrant/bm25`. Dense, question and BM25 lists are fused with Reciprocal Rank Fusion.
+- **Why chunks:** v1 embedded the question plus the whole answer, and BERT-class models cap at 512 tokens, so most of each answer was silently cut off.
+
+Results on the 105-case retrieval eval ([eval/](eval)), same cases for both versions:
+
+| | v1 | v2 |
+|---|---|---|
+| hit@1 | 0.581 | 0.657 |
+| hit@5 | 0.914 | **1.000** |
+| MRR@10 | 0.711 | 0.814 |
+| p50 search latency | 30 ms | 14 ms |
+| LLM calls per question | up to 6 | 1 (2 for a follow-up) |
+
+The eval's gold answers are the exact MedQuAD question text, which the question-only vectors also embed, so the real-user gain is probably smaller. Details and caveats are in [docs/V2_PLAN.md](docs/V2_PLAN.md).
+
+## Stack
+
+| Part | Choice |
+|---|---|
+| API | FastAPI, async, SSE streaming |
+| LLM | OpenAI `gpt-4o-mini` (default when `OPENAI_API_KEY` is set); Gemini via `V2_LLM=gemini` |
+| Search | Qdrant (Qdrant Cloud in production, a local container in development) |
+| Storage | PostgreSQL (Neon in production); SQLite when `DATABASE_URL` is unset |
+| Frontend | React + Vite PWA, system fonts, no third-party requests |
+| Hosting | Vercel (see the `vercel` branch and its `docs/VERCEL.md`); Cloud Run notes are in [docs/DEPLOY.md](docs/DEPLOY.md) |
+
+## Repository layout
 
 ```
-MediQA Bot/
-├── app/
-├── app/agent/               # Modular LangGraph CRAG Package
-│   ├── enums.py             # Strongly-typed NodeName Enum
-│   ├── llm_client.py        # Gemini 2.5 Flash / OpenAI LLM Client
-│   ├── nodes.py             # Graph nodes (query gen, retrieve, grade docs, generate answer, grade gen)
-│   ├── service.py           # MedicalAgentService execution facade & MemorySaver state manager
-│   ├── state.py             # GraphState & NodeName TypedDict
-│   └── workflow.py          # StateGraph builder & conditional edge routers
-├── app/routers/             # FastAPI Route Handlers
-│   ├── analytics.py         # GET /analytics/summary, /logs, DELETE /sessions/{id}
-│   ├── health.py            # GET /health
-│   ├── ingest.py            # POST /ingest (Qdrant vector ingestion)
-│   ├── qa.py                # POST /ask (LangGraph Agent Chat)
-│   └── search.py            # POST /search (Direct Hybrid Vector Search)
-├── app/services/            # Core Infrastructure Services
-│   ├── analytics_service.py # PostgreSQL logger & cost calculator
-│   └── search_service.py    # Qdrant client, PubMedBERT & BM25 hybrid search engine
-├── dataset/                 # Medical QA dataset files (medquad.csv)
-├── frontend/                # React Vite PWA Frontend
-│   ├── src/                 # React app (App, Sidebar, Conversation, Entry) and lib/ helpers
-│   ├── public/              # Service worker (sw.js), manifest.json, PWA icons
-│   └── index.html           # Edge-to-edge mobile PWA index
-├── Dockerfile               # Multi-stage Dockerfile with pre-cached PubMedBERT weights
-├── docker-compose.yml       # Full-stack Docker Compose configuration (App + PostgreSQL)
-├── pyproject.toml           # Locked UV Python dependencies
-├── main.py                  # FastAPI application entrypoint with static PWA mounting
-└── README.md
+app/
+├── agent/
+│   ├── v2.py             # the agent: retrieve -> abstain or one streamed LLM call
+│   └── safety.py         # rule-based safety gate and fixed replies
+├── routers/
+│   ├── ask_v2.py         # POST /api/v2/ask (SSE), GET /api/v2/topics
+│   ├── share.py          # read-only share links
+│   ├── analytics.py      # /api/v1/analytics: sessions, history, feedback, summary, logs
+│   └── health.py         # GET /api/v2/health
+├── services/
+│   ├── search_v2.py      # Qdrant hybrid search, chunking, typo snapping, index builder
+│   └── analytics_service.py
+├── config.py, db.py, models.py
+frontend/                 # React PWA (src/components, src/lib)
+eval/                     # 105 retrieval cases, runner, saved results
+tests/                    # pytest, no models or network needed
+docs/                     # V2_PLAN.md, DEPLOY.md
+main.py                   # app entrypoint; also serves the built frontend
 ```
 
----
+## API
 
-## 🛠️ Step-by-Step Setup Guide
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/v2/ask` | Ask a question; streams `status`, `token`, `citations`, `done` (and `error`) events. Body: `question`, optional `session_id` |
+| `GET /api/v2/topics?q=` | Search health topics and their common questions |
+| `GET/POST/DELETE /api/v2/sessions/{id}/share` | Share status, create the link, stop sharing |
+| `GET /api/v2/shared/{token}` | Read a shared conversation (read only) |
+| `GET /api/v2/health` | Reads the search index |
+| `GET /healthz` | Liveness probe |
+| `/api/v1/analytics/*` | Sessions, history, feedback, summary and cost. `logs` and cache controls need `X-API-Key` |
 
-Follow these instructions to clone, set up, and evaluate the project locally or in the cloud.
+Interactive docs are at `/docs` when the server is running.
 
-### Prerequisites
-* **Python**: `3.11` or higher (Managed via [`uv`](https://github.com/astral-sh/uv) or standard `pip`).
-* **Node.js**: `20.x` or higher & `npm`.
-* **API Keys**:
-  - **Gemini API Key**: Sourced from [Google AI Studio](https://aistudio.google.com/).
-  - **Qdrant Vector Cloud API Key & URL**: Sourced from [Qdrant Cloud](https://cloud.qdrant.io/).
+## Run it locally
 
----
-
-### Step 1: Clone the Repository
+You need Python 3.11+ ([`uv`](https://github.com/astral-sh/uv)), Node 20+, Docker (for a local Qdrant), and an OpenAI or Gemini API key.
 
 ```bash
-git clone https://github.com/emmapraise/medAi.git
-cd "medAi"
+git clone https://github.com/emmapraise/medAi.git && cd medAi
+git checkout v2
+cp .env.example .env     # then set OPENAI_API_KEY (or GEMINI_API_KEY and V2_LLM=gemini)
+make install             # backend (uv) and frontend dependencies
+make build-frontend      # builds frontend/dist, which the server serves
+make ingest              # builds the search index (about an hour on CPU); ARGS=--resume continues
+make v2                  # starts Qdrant and the app on http://localhost:8081
 ```
 
----
+Indexing needs `dataset/medquad.csv` ([download from Kaggle](https://www.kaggle.com/datasets/pythonafroz/medquad-medical-question-answer-for-ai-research)). If you have a Qdrant Cloud cluster, point `V2_QDRANT_URL` and `V2_QDRANT_API_KEY` at it instead.
 
-### Step 2: Configure Environment Variables
+### Configuration
 
-Create a `.env` file in the root directory:
+| Variable | Default | Purpose |
+|---|---|---|
+| `OPENAI_API_KEY` / `GEMINI_API_KEY` | | LLM credentials; at least one |
+| `V2_LLM` | `openai` if a key is set, else `gemini` | Which provider answers |
+| `V2_OPENAI_MODEL` | `gpt-4o-mini` | OpenAI model |
+| `V2_QDRANT_URL` / `V2_QDRANT_API_KEY` | `http://localhost:6333` / none | Qdrant location; the key is for remote clusters |
+| `V2_COLLECTION` | `mediqa_v2` | Collection name |
+| `V2_MIN_DENSE` | `0.65` | Abstain below this best dense score |
+| `DATABASE_URL` | SQLite | Postgres connection string |
+| `ADMIN_API_KEY` | | Protects admin endpoints; with no key they are open in development and return `503` in production |
+| `CORS_ORIGINS` | same-origin | Only for a separate frontend host |
+| `TRUSTED_PROXY_COUNT` | `1` | Proxies in front of the app; used to find the client IP for rate limits |
+
+Rate limit: 5 questions per minute per client IP.
+
+## Development
 
 ```bash
-cp .env.example .env
-```
-
-Populate `.env` with your credentials:
-
-```env
-# LLM Credentials
-GEMINI_API_KEY="your_gemini_api_key_here"
-OPENAI_API_KEY="your_openai_api_key_optional"
-
-# Qdrant Cloud Credentials
-QDRANT_URL="https://67b23fca-0482-4a4e-9cdd-e579a9f6eced.europe-west3-0.gcp.cloud.qdrant.io"
-QDRANT_API_KEY="your_qdrant_api_key_here"
-
-# Database Connection (Defaults to SQLite fallback if PostgreSQL is unconfigured)
-DATABASE_URL="postgresql://user:password@localhost:5432/medical_db"
-
-# Server Port
-PORT=8000
-```
-
----
-
-### Step 3: Install Backend Dependencies
-
-Using `uv` (Recommended for fast locked installs):
-```bash
-uv sync
-```
-
-Or using standard `pip`:
-```bash
-python -m venv .venv
-source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-```
-
----
-
-### Step 4: Build Frontend PWA Assets
-
-Navigate to the `frontend/` directory, install Node packages, and build production dist assets:
-
-```bash
-cd frontend
-npm install
-npm run build
-cd ..
-```
-
----
-
-### Step 5: Run the MediQA Bot Application
-
-Launch using **`make`** (Recommended):
-```bash
-make run        # Run standard server
-make dev        # Run with hot-reloading
-make compose-up # Run complete stack (App + Postgres + Qdrant)
-```
-
-Or using `uv` directly:
-```bash
-uv run python main.py
-```
-
-The application will start at **`http://localhost:8000`**:
-* 🌐 **React PWA Application**: [`http://localhost:8000`](http://localhost:8000)
-* 📖 **Interactive OpenAPI Documentation**: [`http://localhost:8000/docs`](http://localhost:8000/docs)
-* 🔍 **Health Check Endpoint**: [`http://localhost:8000/api/v1/health`](http://localhost:8000/api/v1/health)
-
----
-
-### Step 6: Dataset Indexing into Qdrant Cloud (If Re-indexing)
-
-To trigger Qdrant vector indexing for `dataset/medquad.csv`:
-
-```bash
-curl -X POST "http://localhost:8000/api/v1/ingest" -H "X-API-Key: $ADMIN_API_KEY"
-```
-Or execute vector ingestion in Python:
-```bash
-python -c "from app.services.search_service import search_engine; search_engine.initialize(); search_engine.ingest_dataset('dataset/medquad.csv')"
-```
-
----
-
-## 🔐 Security & Operations
-
-* **Admin endpoints** (`/ingest`, `/analytics/logs`, `/analytics/cache/*`) require an `X-API-Key` header matching `ADMIN_API_KEY`. With no key set they are open in development and return `503` in production.
-* **Conversation privacy**: session IDs are random UUIDs kept in the browser. `GET /analytics/sessions` only returns IDs the client passes in `?ids=`.
-* **CORS** is same-origin by default; set `CORS_ORIGINS` for a separate frontend host.
-* **Rate limits** key on the client IP from `X-Forwarded-For`, counted from the right using `TRUSTED_PROXY_COUNT` (1 on Cloud Run).
-* **Ingestion** only reads files inside `DATASET_DIR`.
-* Liveness probe: `GET /healthz`.
-
-## 🧰 Development
-
-```bash
-make test   # pytest (no models or network needed)
+make test   # pytest; no models or network needed
 make lint   # ruff + oxlint
+make eval   # score the retriever on the 105 cases (needs the local index)
 ```
 
-CI (`.github/workflows/ci.yml`) runs lint, tests and the frontend build on every push and PR.
+CI (`.github/workflows/ci.yml`) runs lint, tests and the frontend build on every push and pull request.
 
-## 🧪 Scoring & Evaluation Guide
+## Known limits
 
-Evaluators can verify every feature of the project using the following checks:
+- The safety gate is English-only regex rules. A real red-team pass hasn't been done, and crisis numbers are generic because the user's location is unknown.
+- The abstain threshold has a thin margin (in-corpus queries scored ≥ 0.80 and off-topic ≤ 0.646 in the eval); recalibrate once there are real queries.
+- Answers are non-deterministic, and sources are raw MedQuAD text (some contain page boilerplate).
+- The in-memory answer cache and rate limit are per instance, so they are looser on hosts that run several instances.
+- No accounts: conversations live in the browser and the database under random ids. Auth work is paused (see the plan).
+- The server uses about 440 MB after start-up; plan on a 512 MB host at minimum.
+- `docker-compose.yml` has not been updated for v2.
 
-| Evaluation Test | Action / Endpoint | Expected Result |
-| :--- | :--- | :--- |
-| **1. Agent QA (CRAG)** | `POST /api/v1/ask`<br>`{"question": "What are the symptoms of Glaucoma?"}` | Returns evidence-based answer, PubMedBERT retrieval trace, relevance grade `YES`, and interactive follow-up question. |
-| **2. Multi-Turn "Yes" Offer** | Send `POST /api/v1/ask`<br>`{"question": "Yes, tell me more", "session_id": "same_session"}` | Formulates query from previous history topic (e.g. `Glaucoma detection methods`) and answers seamlessly. |
-| **3. Hybrid Search** | `POST /api/v1/search`<br>`{"query": "Infant hepatoblastoma"}` | Returns top 5 RRF-ranked medical passages combining PubMedBERT + BM25 score. |
-| **4. PostgreSQL Logging & Feedback** | `GET /api/v1/analytics/summary`<br>`POST /api/v1/analytics/feedback` | Returns total queries count, groundedness %, relevance %, user satisfaction %, and total cost ($ USD). |
-| **5. Verification ledger** | Ask any question in the UI | Each answer shows three source checks and an expandable list of steps taken. |
-| **6. Mobile PWA Responsiveness** | Open `http://localhost:8000` in mobile viewport (< 768px) | Conversation list opens as a slide-out drawer; the verification ledger moves below the answer. |
+## License & attribution
 
----
-
-## 🐳 Docker Containerization & GCP Cloud Run
-
-### Option 1: Full-Stack Docker Compose (Recommended)
-Launch the entire system — **MediQA Bot application**, **PostgreSQL database**, and **Qdrant Vector Database** — with a single command:
-
-```bash
-docker compose up --build
-```
-The application will be accessible immediately at `http://localhost:8000`, with Qdrant vector storage accessible at `http://localhost:6333`.
-
----
-
-### Option 2: Standalone Docker Run
-```bash
-# Build Docker image (Pre-caches PubMedBERT model weights inside container image)
-docker build -t mediqa-bot:latest .
-
-# Run container locally
-docker run -p 8000:8080 \
-  -e GEMINI_API_KEY="your_key" \
-  -e QDRANT_URL="your_qdrant_url" \
-  -e QDRANT_API_KEY="your_qdrant_key" \
-  mediqa-bot:latest
-```
-
----
-
-### 🌐 Google Cloud Run Deployment
-The production application is continuously deployed on **Google Cloud Run**:
-* 🔗 **Live demo**: **[https://medqa.emmapraise.com/](https://medqa.emmapraise.com/)**
-
-> **Note on Cloud Run Deployments**: Google Cloud Run builds and deploys directly from the multi-stage [`Dockerfile`](file:///Users/emmapraise/Documents/AI%20Engineering/MediQA%20Bot/Dockerfile) (or Artifact Registry container image). The presence of `docker-compose.yml` is used for local multi-service testing and does not impact Cloud Run deployment operations.
-
----
-
-## 📄 License & Attribution
-
-* **Codebase**: Open-source under MIT License.
-* **Dataset Attribution**: Medical Question-Answering Dataset (MedQuAD) sourced from Kaggle ([pythonafroz/medquad-medical-question-answer-for-ai-research](https://www.kaggle.com/datasets/pythonafroz/medquad-medical-question-answer-for-ai-research)), created by NIH.
+- **Code:** MIT.
+- **Data:** MedQuAD, created by the U.S. National Institutes of Health (NCI, NHLBI, NIDDK, NINDS, MedlinePlus and others), via [Kaggle](https://www.kaggle.com/datasets/pythonafroz/medquad-medical-question-answer-for-ai-research).
