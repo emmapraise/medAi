@@ -20,6 +20,13 @@ if os.getenv("VERCEL"):
     os.environ.setdefault("FASTEMBED_CACHE_PATH", str(Path(__file__).resolve().parent / "vercel_models"))
 
 configure_logging()
+
+if os.getenv("SENTRY_DSN"):
+    import sentry_sdk
+
+    # Questions are health data: no request bodies, no user data.
+    sentry_sdk.init(dsn=os.environ["SENTRY_DSN"], max_request_body_size="never",
+                    traces_sample_rate=float(os.getenv("SENTRY_TRACES_RATE", "0.1")), environment=os.getenv("VERCEL_ENV", "development"))
 logger = logging.getLogger(__name__)
 
 @asynccontextmanager
